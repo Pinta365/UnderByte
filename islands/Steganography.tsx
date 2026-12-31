@@ -45,6 +45,32 @@ interface ImageState {
   rawJpegData?: Uint8Array;
 }
 
+const ENCODE_OPTIONS: Record<string, unknown> = {
+  png: { compressionLevel: 6 },
+  apng: { compressionLevel: 6 },
+  webp: { lossless: true, quality: 100 },
+  // LZW-compressed files from @cross/image cannot be decoded again
+  tiff: { compression: "none" },
+};
+
+/**
+ * Encodes an image, then decodes the result to make sure every RGB value
+ * survived. Throws if the hidden data would be damaged.
+ */
+async function encodeVerified(
+  image: Image,
+  format: string,
+): Promise<Uint8Array> {
+  const encoded = await encodeImage(image, format, ENCODE_OPTIONS[format]);
+  const decoded = await decodeImage(encoded);
+  const intact = decoded.data.length === image.data.length &&
+    decoded.data.every((value, i) => i % 4 === 3 || value === image.data[i]);
+  if (!intact) {
+    throw new Error(`${format} did not preserve the pixel data`);
+  }
+  return encoded;
+}
+
 interface Props {
   onBack?: () => void;
 }
@@ -69,7 +95,6 @@ export default function Steganography({ onBack }: Props) {
   const outputFormat = useSignal<
     | "png"
     | "webp"
-    | "gif"
     | "bmp"
     | "tiff"
     | "apng"
@@ -234,7 +259,7 @@ export default function Steganography({ onBack }: Props) {
       } else if (isLossy) {
         formatWarning.value = `⚠️ ${
           detectedFormat?.toUpperCase() || "Unknown"
-        } is a lossy format. Saving as PNG to preserve hidden data.`;
+        } can be lossy. New hidden data is saved as PNG by default to preserve it.`;
       }
 
       const image = await decodeImage(imageData);
@@ -258,11 +283,18 @@ export default function Steganography({ onBack }: Props) {
       originalImage.value = state;
       encodedImage.value = null;
 
+      if (detectedFormat !== "jpeg" || !jpegCoefficients) {
+        outputFormat.value = "png";
+      }
+      if (detectedFormat === "gif") {
+        formatWarning.value =
+          "⚠️ GIF is limited to 256 colors, which destroys hidden data. Saving as PNG instead (first frame only).";
+      }
+
       if (detectedFormat && !isLossyFormat(detectedFormat)) {
         const losslessFormats = [
           "png",
           "webp",
-          "gif",
           "bmp",
           "tiff",
           "apng",
@@ -367,7 +399,7 @@ export default function Steganography({ onBack }: Props) {
 
         jpegCoefficientStats.value = generateJpegCoefficientStats(coeffs);
         lsbStats.value = null;
-      } else if (isLossyFormat(originalFormat)) {
+      } else if (originalFormat === "jpeg") {
         error.value = `Cannot encode into lossy format (${
           originalFormat?.toUpperCase() || "unknown"
         }). Please use a lossless format like PNG, WebP lossless, or BMP.`;
@@ -436,7 +468,7 @@ export default function Steganography({ onBack }: Props) {
           useChroma.value,
         );
       } else if (
-        isLossyFormat(decodeFormat) && !imageToDecode.jpegCoefficients
+        decodeFormat === "jpeg" && !imageToDecode.jpegCoefficients
       ) {
         error.value = `Cannot decode from lossy format (${
           decodeFormat?.toUpperCase() || "unknown"
@@ -558,131 +590,15 @@ export default function Steganography({ onBack }: Props) {
           encodedImage.value.data,
         );
 
-        const originalFormat = originalImage.value?.originalFormat;
-
-        if (
-          originalFormat && !isLossyFormat(originalFormat) &&
-          selectedFormat === "png"
-        ) {
-          const losslessFormats = [
-            "png",
-            "gif",
-            "apng",
-            "bmp",
-            "tiff",
-            "ppm",
-            "pam",
-            "ico",
-          ];
-          if (losslessFormats.includes(originalFormat)) {
-            finalFormat = originalFormat;
-          }
-        }
-
-        if (finalFormat === "png") {
-          encodedData = await encodeImage(image, "png", {
-            compressionLevel: 6,
-          });
-        } else if (finalFormat === "webp") {
-          try {
-            encodedData = await encodeImage(image, "webp", {
-              lossless: true,
-              quality: 100,
-            });
-          } catch (err) {
-            console.warn("WebP encoding failed, falling back to PNG:", err);
-            encodedData = await encodeImage(image, "png", {
-              compressionLevel: 6,
-            });
-            finalFormat = "png";
-            error.value = "WebP encoding failed, saved as PNG instead";
-          }
-        } else if (finalFormat === "gif") {
-          try {
-            encodedData = await encodeImage(image, "gif");
-          } catch (err) {
-            console.warn("GIF encoding failed, falling back to PNG:", err);
-            encodedData = await encodeImage(image, "png", {
-              compressionLevel: 6,
-            });
-            finalFormat = "png";
-            error.value = "GIF encoding failed, saved as PNG instead";
-          }
-        } else if (finalFormat === "bmp") {
-          try {
-            encodedData = await encodeImage(image, "bmp");
-          } catch (err) {
-            console.warn("BMP encoding failed, falling back to PNG:", err);
-            encodedData = await encodeImage(image, "png", {
-              compressionLevel: 6,
-            });
-            finalFormat = "png";
-            error.value = "BMP encoding failed, saved as PNG instead";
-          }
-        } else if (finalFormat === "apng") {
-          try {
-            encodedData = await encodeImage(image, "apng", {
-              compressionLevel: 6,
-            });
-          } catch (err) {
-            console.warn("APNG encoding failed, falling back to PNG:", err);
-            encodedData = await encodeImage(image, "png", {
-              compressionLevel: 6,
-            });
-            finalFormat = "png";
-            error.value = "APNG encoding failed, saved as PNG instead";
-          }
-        } else if (finalFormat === "tiff") {
-          try {
-            encodedData = await encodeImage(image, "tiff", {
-              compression: "lzw",
-            });
-          } catch (err) {
-            console.warn("TIFF encoding failed, falling back to PNG:", err);
-            encodedData = await encodeImage(image, "png", {
-              compressionLevel: 6,
-            });
-            finalFormat = "png";
-            error.value = "TIFF encoding failed, saved as PNG instead";
-          }
-        } else if (finalFormat === "ppm") {
-          try {
-            encodedData = await encodeImage(image, "ppm");
-          } catch (err) {
-            console.warn("PPM encoding failed, falling back to PNG:", err);
-            encodedData = await encodeImage(image, "png", {
-              compressionLevel: 6,
-            });
-            finalFormat = "png";
-            error.value = "PPM encoding failed, saved as PNG instead";
-          }
-        } else if (finalFormat === "pam") {
-          try {
-            encodedData = await encodeImage(image, "pam");
-          } catch (err) {
-            console.warn("PAM encoding failed, falling back to PNG:", err);
-            encodedData = await encodeImage(image, "png", {
-              compressionLevel: 6,
-            });
-            finalFormat = "png";
-            error.value = "PAM encoding failed, saved as PNG instead";
-          }
-        } else if (finalFormat === "ico") {
-          try {
-            encodedData = await encodeImage(image, "ico");
-          } catch (err) {
-            console.warn("ICO encoding failed, falling back to PNG:", err);
-            encodedData = await encodeImage(image, "png", {
-              compressionLevel: 6,
-            });
-            finalFormat = "png";
-            error.value = "ICO encoding failed, saved as PNG instead";
-          }
-        } else {
-          encodedData = await encodeImage(image, "png", {
-            compressionLevel: 6,
-          });
+        try {
+          encodedData = await encodeVerified(image, selectedFormat);
+        } catch (err) {
+          if (selectedFormat === "png") throw err;
+          console.warn(`${selectedFormat} export failed, using PNG:`, err);
+          encodedData = await encodeVerified(image, "png");
           finalFormat = "png";
+          error.value =
+            `${selectedFormat.toUpperCase()} could not preserve the hidden data, saved as PNG instead`;
         }
       }
 
@@ -695,7 +611,6 @@ export default function Steganography({ onBack }: Props) {
       const mimeTypes: Record<string, string> = {
         png: "image/png",
         webp: "image/webp",
-        gif: "image/gif",
         apng: "image/apng",
         bmp: "image/bmp",
         tiff: "image/tiff",
@@ -777,8 +692,8 @@ export default function Steganography({ onBack }: Props) {
                 compression)
               </p>
               <p>
-                • Lossless formats: PNG, WebP lossless, GIF, BMP, TIFF, APNG,
-                PPM, PAM, ICO (pixel-domain embedding)
+                • Lossless formats: PNG, WebP lossless, BMP, TIFF, APNG, PPM,
+                PAM, ICO (pixel-domain embedding)
               </p>
               <p>• Optional XOR encryption for additional security</p>
             </div>
@@ -1125,7 +1040,6 @@ export default function Steganography({ onBack }: Props) {
                   outputFormat.value = e.currentTarget.value as
                     | "png"
                     | "webp"
-                    | "gif"
                     | "bmp"
                     | "tiff"
                     | "apng"
@@ -1149,10 +1063,9 @@ export default function Steganography({ onBack }: Props) {
                     : "PNG (Lossless, Best Compatibility)"}
                 </option>
                 <option value="webp">WebP Lossless (Smaller File Size)</option>
-                <option value="gif">GIF (Lossless, Animation Support)</option>
                 <option value="apng">APNG (Animated PNG, Lossless)</option>
                 <option value="bmp">BMP (Lossless, Uncompressed)</option>
-                <option value="tiff">TIFF (Lossless, LZW Compression)</option>
+                <option value="tiff">TIFF (Lossless, Uncompressed)</option>
                 <option value="ppm">PPM (Netpbm, Simple Format)</option>
                 <option value="pam">PAM (Netpbm, Better Transparency)</option>
                 <option value="ico">
@@ -1171,14 +1084,12 @@ export default function Steganography({ onBack }: Props) {
                   ? "Universal support, larger files"
                   : outputFormat.value === "webp"
                   ? "Better compression, requires modern browser"
-                  : outputFormat.value === "gif"
-                  ? "Good for simple graphics, supports animation"
                   : outputFormat.value === "apng"
                   ? "Animated PNG, better quality than GIF"
                   : outputFormat.value === "bmp"
                   ? "Uncompressed, largest files but maximum compatibility"
                   : outputFormat.value === "tiff"
-                  ? "Professional format, good compression with LZW"
+                  ? "Professional format, large files"
                   : outputFormat.value === "ppm"
                   ? "Simple uncompressed format, good for compatibility"
                   : outputFormat.value === "pam"
