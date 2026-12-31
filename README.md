@@ -15,7 +15,7 @@ optional password encryption.
 
 - **Encode & Decode**: Hide text messages or files within images
 - **Password Protection**: Optional XOR encryption for your hidden data
-- **Multiple Formats**: Supports PNG, WebP, GIF, BMP, TIFF, APNG, and more
+- **Multiple Formats**: Supports PNG, WebP, BMP, TIFF, APNG, JPEG, and more
 - **Adjustable Bit Depth**: Control visibility vs capacity (1-4 bits per
   channel)
 - **Real-time Statistics**: View embedding distribution and modification
@@ -53,7 +53,7 @@ deno task start
 ## Supported Methods
 
 - **Pixel-Domain Steganography**: LSB (Least Significant Bit) embedding for
-  lossless formats (PNG, WebP lossless, GIF, BMP, TIFF, APNG, PPM, PAM, ICO)
+  lossless formats (PNG, WebP lossless, BMP, TIFF, APNG, PPM, PAM, ICO)
 - **Coefficient-Domain Steganography**: DCT (Discrete Cosine Transform)
   coefficient embedding for JPEG, allowing data to survive re-compression
 

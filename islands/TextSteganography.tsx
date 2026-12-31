@@ -133,6 +133,12 @@ export default function TextSteganography({ onBack }: Props) {
         dataToEncode,
         password.value || undefined,
         distribute.value,
+        // Limits are checked above. The library's own defaults would reject
+        // short cover texts and embedded images.
+        {
+          maxSecretLength: Number.MAX_SAFE_INTEGER,
+          maxPayloadBytes: Number.MAX_SAFE_INTEGER,
+        },
       );
 
       if (mode.value === "image" && encoded.length > 50000) {
